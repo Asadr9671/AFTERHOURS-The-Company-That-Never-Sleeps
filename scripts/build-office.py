@@ -94,8 +94,22 @@ def person(n,x,z,shirt):
     for dx in (-.225,.225):frustum(n,shirt,x+dx,.68,z,.057,.075,.31,6)
 
 base=group("Base")
-box(base,"Concrete",0,.045,0,8.75,.09,6.05)
-for x,z in [(-4.04,2.56),(4.04,2.56),(-4.04,-2.56)]:plant(base,x,z,.77,.09)
+box(base,"Travertine",0,-.06,0,10.6,.3,7.65)
+for side in (-1,1):
+    x=side*4.43
+    box(base,"Oak grain",x,.12,0,.93,.08,6.65)
+    for k in range(22):
+        plant(base,x+random.uniform(-.25,.25),-3.12+k*.3,random.uniform(.22,.47),.14)
+    for z,height in [(-2.5,2.4),(1.9,3.1)]:
+        frustum(base,"Oak grain",x,.13,z,.09,.05,height,9)
+        for k in range(29):
+            angle=k*2.4
+            radius=.64*math.sqrt(k/29)
+            crown(base,"Foliage" if k%4 else "Leaf tips",x+radius*math.cos(angle),
+                  height-.85+random.uniform(-.3,.28),z+radius*math.sin(angle),
+                  random.uniform(.22,.42),random.uniform(.72,1.15))
+for k in range(12):
+    box(base,"Concrete",-3.6+k*.65,.105,3.24,.63,.035,.68)
 for level in range(5):
     n=group("Floor_"+str(level+1),offset=[0,.09+2.26*level,0])
     box(n,"Travertine",0,.065,0,7.7,.13,5.45)
@@ -138,6 +152,7 @@ for level in range(5):
     person(team,2.92,-.11,"Terra" if level%2 else "Off white")
     path=group("Path_"+str(level+1),n)
     box(path,"Signal",0,.145,2.71,7.55,.032,.032)
+    box(path,"Signal",-3.76,1.27,2.73,.036,2.26,.036)
 roof=group("Roof",offset=[0,11.39,0])
 box(roof,"Concrete",0,.045,0,7.8,.09,5.52)
 for z in (-2.70,2.70):box(roof,"Travertine",0,.14,z,7.79,.22,.095)

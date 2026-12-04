@@ -3,7 +3,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 import { Suspense, useEffect, useRef, useMemo } from "react";
 import {
-  Color,
+  PMREMGenerator,
   Vector3,
   MathUtils,
   Mesh,
@@ -11,6 +11,8 @@ import {
   DirectionalLight,
   MeshStandardMaterial,
 } from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { Facades } from "./Facades";
 import type { MutableRefObject } from "react";
 type Props = {
   progress: MutableRefObject<number>;
@@ -23,18 +25,23 @@ type Props = {
 function Model({ progress, floor, onFloor, onReady, reduced }: Props) {
   const { scene } = useGLTF("/assets/office.glb");
   const model = useMemo(() => scene.clone(true), [scene]);
-  const { camera, scene: world } = useThree();
+  const { camera, gl, scene: world } = useThree();
   const sun = useRef<DirectionalLight>(null);
   const root = useRef<Group>(null);
   const target = useMemo(() => new Vector3(), []);
   const aim = useMemo(() => new Vector3(0, 5.5, 0), []);
-  const colors = useMemo(
-    () =>
-      ["#ecddc9", "#eddfcb", "#d7a381", "#17243d", "#17243d", "#eee0cc"].map(
-        (c) => new Color(c),
-      ),
-    [],
-  );
+  useEffect(() => {
+    const room = new RoomEnvironment(),
+      generator = new PMREMGenerator(gl);
+    const env = generator.fromScene(room, 0.04);
+    world.environment = env.texture;
+    room.dispose();
+    generator.dispose();
+    return () => {
+      world.environment = null;
+      env.dispose();
+    };
+  }, [world, gl]);
   const glow = useMemo(
     () =>
       Array.from({ length: 5 }, (_, j) =>
@@ -76,16 +83,22 @@ function Model({ progress, floor, onFloor, onReady, reduced }: Props) {
     const distance = (n: number) => Math.max(0, 1 - Math.abs(n - p));
     const explode = distance(4);
     const focus = floor !== null && p > 3.55 && p < 4.45;
-    const i = Math.min(4, Math.floor(p));
-    (world.background as Color).copy(colors[i]).lerp(colors[i + 1], p - i);
-    const intro = reduced ? 0 : Math.max(0, 1 - state.clock.elapsedTime / 1.5);
+    const night =
+      MathUtils.smoothstep(p, 2, 3) * (1 - MathUtils.smoothstep(p, 4.2, 5));
+    world.environmentIntensity = 0.72 - 0.42 * night;
     parts.forEach(({ node, people, path }, j) => {
-      if (node)
-        node.position.y =
-          0.09 + 2.26 * j + explode * j * 0.98 + intro * j * 1.2;
+      if (node) node.position.y = 0.09 + 2.26 * j + explode * j * 0.98;
       if (people) {
-        people.visible = p < 2.1 || p > 4.6;
-        people.position.x = Math.min(1, Math.abs(p - 1.5)) * 0.24 + intro * 0.7;
+        const exit = MathUtils.smoothstep(p, 1.4 + j * 0.05, 2 + j * 0.04);
+        const arrival = MathUtils.smoothstep(
+          p,
+          4.55 + j * 0.035,
+          4.94 + j * 0.01,
+        );
+        people.visible = exit < 0.99 || arrival > 0.02;
+        people.position.x =
+          -1.8 * (1 - MathUtils.smoothstep(p, 0, 0.45)) +
+          exit * 2.7 * (1 - arrival);
       }
       if (path) path.visible = p > 2.5 && p < 4.8;
     });
@@ -93,7 +106,7 @@ function Model({ progress, floor, onFloor, onReady, reduced }: Props) {
       materials.forEach((mat) => {
         mat.emissiveIntensity =
           p < 1.4
-            ? Math.min(1, state.clock.elapsedTime * 1.5 - j * 0.15)
+            ? MathUtils.smoothstep(p + 0.08, j * 0.035, 0.4 + j * 0.04)
             : Math.max(
                 0.02,
                 1 -
@@ -117,31 +130,36 @@ function Model({ progress, floor, onFloor, onReady, reduced }: Props) {
     }
     const roof = model.getObjectByName("Roof");
     if (roof) {
-      roof.position.y = 11.39 + explode * 5.4 + intro * 6;
+      roof.position.y = 11.39 + explode * 5.4;
       roof.visible = explode < 0.88;
     }
     if (root.current)
       root.current.rotation.y = MathUtils.lerp(
         root.current.rotation.y,
-        -0.12 + distance(1) * 0.19 + explode * 0.12 + state.pointer.x * 0.035,
+        -0.18 + distance(1) * 0.41 - explode * 0.16 + state.pointer.x * 0.035,
         speed,
       );
     const y = focus ? 1 + (floor ?? 0) * 3.24 : 5.6 + explode * 1.8;
-    const zoom = focus ? 0.72 : 1 - distance(1) * 0.17 + explode * 0.14;
+    const zoom = focus ? 0.63 : 0.81 - distance(1) * 0.21 + explode * 0.2;
     camera.position.lerp(
-      target.set(15 * zoom, y + 7.3 * zoom, 22 * zoom),
+      target.set(
+        (12 + distance(1) * 3) * zoom,
+        y + (7.8 - distance(1) * 5) * zoom,
+        22 * zoom,
+      ),
       speed,
     );
     aim.lerp(target.set(0, y, 0), speed);
     camera.lookAt(aim);
     if (sun.current) {
-      sun.current.intensity = 3.1 - distance(3) * 2.25 - explode * 1.75;
-      sun.current.position.set(5 - p * 2, 15, 8);
+      sun.current.intensity = 3.1 - night * 2.45;
+      sun.current.position.set(-9 + p * 3, 15 - distance(2) * 11, 8);
+      sun.current.color.setRGB(1, 1 - distance(2) * 0.4, 1 - distance(2) * 0.6);
     }
   });
   return (
     <>
-      <ambientLight intensity={1.35} />
+      <ambientLight intensity={0.8} />
       <directionalLight
         ref={sun}
         position={[5, 15, 8]}
@@ -154,6 +172,7 @@ function Model({ progress, floor, onFloor, onReady, reduced }: Props) {
         shadow-normalBias={0.04}
       />
       <group ref={root}>
+        <Facades progress={progress} select={onFloor} />
         <mesh ref={beacon}>
           <sphereGeometry args={[0.11, 10, 8]} />
           <meshBasicMaterial color="#ff7738" />
@@ -161,7 +180,6 @@ function Model({ progress, floor, onFloor, onReady, reduced }: Props) {
         <primitive
           object={model}
           onClick={(e: { object: Mesh; stopPropagation: () => void }) => {
-            if (progress.current < 3.5 || progress.current > 4.5) return;
             let node: Mesh | null = e.object;
             while (node) {
               const m = /^Floor_([1-5])$/.exec(node.name);
@@ -193,9 +211,8 @@ export default function Office(props: Props) {
       shadows
       dpr={[1, 1.5]}
       camera={{ position: [15, 13, 22], fov: 37 }}
-      gl={{ antialias: true, powerPreference: "low-power" }}
+      gl={{ alpha: true, antialias: true, powerPreference: "high-performance" }}
     >
-      <color attach="background" args={["#ecddc9"]} />
       <Suspense fallback={null}>
         <Model {...props} />
       </Suspense>

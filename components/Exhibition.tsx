@@ -9,7 +9,18 @@ import Lenis from "lenis";
 import { Brand, Icon } from "./Icon";
 import { Booking, Studio } from "./Tools";
 import { scenes, floors } from "./data";
+import filmPalette from "./film-palette.json";
+
 const Office = dynamic(() => import("./Office"), { ssr: false });
+const minutes = [480, 720, 1080, 1260, 1560, 1920];
+const palettes = [
+  "#f1efe7",
+  "#eee9de",
+  "#d9aa87",
+  "#17243d",
+  "#16243a",
+  "#f4eee0",
+];
 class CanvasBoundary extends Component<
   { children: React.ReactNode; fail: () => void },
   { failed: boolean }
@@ -27,421 +38,349 @@ class CanvasBoundary extends Component<
 }
 export default function Exhibition() {
   const [scene, setScene] = useState(0),
-    [live, setLive] = useState(false),
+    [floor, setFloor] = useState<number | null>(null);
+  const [capable, setCapable] = useState(false),
     [ready, setReady] = useState(false),
-    [capable, setCapable] = useState(true),
-    [expanded, expand] = useState(false),
-    [playing, play] = useState(false),
-    [floor, setFloor] = useState<number | null>(null),
-    [book, booking] = useState(false),
-    [menu, setMenu] = useState(false),
-    [runs, setRuns] = useState(0),
-    [entered, enter] = useState(false),
     [visible, setVisible] = useState(true);
+  const [book, booking] = useState(false),
+    [menu, setMenu] = useState(false),
+    [runs, setRuns] = useState(0);
   const sequence = useRef<HTMLDivElement>(null),
+    stage = useRef<HTMLDivElement>(null),
+    clock = useRef<HTMLTimeElement>(null),
+    period = useRef<HTMLSpanElement>(null);
+  const film = useRef<HTMLVideoElement>(null),
     progress = useRef(0),
     trigger = useRef<ScrollTrigger | null>(null),
-    smooth = useRef<Lenis | null>(null),
-    closeFocus = useRef<HTMLButtonElement>(null);
+    smooth = useRef<Lenis | null>(null);
   const reduced = !!useReducedMotion(),
     current = scenes[scene];
   useEffect(() => {
     gsap.registerPlugin(ScrollTrigger);
     const lenis = reduced
       ? null
-      : new Lenis({ smoothWheel: true, autoRaf: true });
+      : new Lenis({ autoRaf: true, smoothWheel: true, duration: 0.85 });
     smooth.current = lenis;
     lenis?.on("scroll", ScrollTrigger.update);
-    const t = ScrollTrigger.create({
+    function lightStage(p: number, frame: number, mix: number) {
+      const el = stage.current;
+      if (!el) return;
+      el.style.setProperty("--film-mix", String(mix));
+      if (!mix) {
+        delete el.dataset.filmNight;
+        return;
+      }
+      const index = Math.max(0, Math.min(1, frame)) * (filmPalette.length - 1);
+      const a = Math.floor(index),
+        b = Math.min(a + 1, filmPalette.length - 1);
+      const colors = filmPalette[a].map((row, j) =>
+        row.map((v, k) =>
+          Math.round(v + (filmPalette[b][j][k] - v) * (index - a)),
+        ),
+      );
+      ["--sky", "--horizon", "--ground"].forEach((name, i) =>
+        el.style.setProperty(name, "rgb(" + colors[i].join(",") + ")"),
+      );
+      el.dataset.filmNight = String(
+        colors[1][1] * mix + 180 * (1 - mix) < 133 || p > 2.55,
+      );
+    }
+    const paint = (p: number) => {
+      const i = Math.min(4, Math.floor(p)),
+        t = p - i,
+        n = Math.round(p);
+      progress.current = p;
+      setScene(n);
+      const m =
+          Math.round(minutes[i] + (minutes[i + 1] - minutes[i]) * t) % 1440,
+        h = Math.floor(m / 60);
+      if (clock.current)
+        clock.current.textContent =
+          String(h % 12 || 12).padStart(2, "0") +
+          ":" +
+          String(m % 60).padStart(2, "0");
+      if (period.current) period.current.textContent = h < 12 ? "AM" : "PM";
+      if (stage.current) {
+        stage.current.style.backgroundColor = gsap.utils.interpolate(
+          palettes[i],
+          palettes[i + 1],
+          t,
+        );
+        stage.current.style.setProperty("--journey", String(p / 5));
+      }
+      const video = film.current;
+      if (video && Number.isFinite(video.duration)) {
+        const x = gsap.utils.clamp(0, 1, (p - 1.65) / 1.1);
+        const target = x * Math.max(0, video.duration - 0.04);
+        if (Math.abs(video.currentTime - target) > 0.025)
+          video.currentTime = target;
+        lightStage(
+          p,
+          x,
+          Math.max(0, Math.min(1, (p - 1.55) * 6, (2.88 - p) * 7)),
+        );
+      } else lightStage(p, 0.5, reduced && n === 2 ? 1 : 0);
+    };
+    const st = ScrollTrigger.create({
       trigger: sequence.current,
       start: "top top",
       end: "bottom bottom",
-      onUpdate: (s) => {
-        if (matchMedia("(max-width:700px) and (max-height:700px)").matches)
-          return;
-        progress.current = s.progress * 5;
-        setScene(Math.round(progress.current));
-        if (s.progress > 0.01) enter(true);
-      },
+      onUpdate: (s) => paint(s.progress * 5),
     });
-    trigger.current = t;
-    const el = sequence.current;
+    trigger.current = st;
+    paint(st.progress * 5);
+    const media = film.current;
+    const controller = new AbortController();
+    let filmUrl: string | undefined;
+    if (media && !reduced) {
+      // A local object URL supports backwards seeks even on static hosts without byte ranges.
+      fetch("/assets/closing-time.mp4", { signal: controller.signal })
+        .then((response) => {
+          if (!response.ok) throw new Error("Film unavailable");
+          return response.blob();
+        })
+        .then((blob) => {
+          if (controller.signal.aborted) return;
+          filmUrl = URL.createObjectURL(blob);
+          media.src = filmUrl;
+        })
+        .catch(() => {
+          /* The interactive office remains visible while the film is unavailable. */
+        });
+    }
+    const loaded = () => paint(progress.current);
+    media?.addEventListener("loadedmetadata", loaded);
     const observer = new IntersectionObserver(([entry]) =>
       setVisible(entry.isIntersecting),
     );
-    if (el) observer.observe(el);
+    if (sequence.current) observer.observe(sequence.current);
+    if (!reduced) {
+      const gl = document.createElement("canvas").getContext("webgl2");
+      setCapable(!!gl);
+      gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    }
     return () => {
-      t.kill();
-      lenis?.destroy();
       observer.disconnect();
+      media?.removeEventListener("loadedmetadata", loaded);
+      controller.abort();
+      if (filmUrl) URL.revokeObjectURL(filmUrl);
+      st.kill();
+      lenis?.destroy();
     };
   }, [reduced]);
   useEffect(() => {
-    if (!entered || reduced) return;
-    const c = document.createElement("canvas");
-    const gl = c.getContext("webgl2");
-    setCapable(!!gl);
-    gl?.getExtension("WEBGL_lose_context")?.loseContext();
-    if (gl) setLive(true);
-  }, [entered, reduced]);
-  const jump = useCallback((n: number) => {
-    const t = trigger.current;
-    if (!t) return;
-    const compact = matchMedia(
-      "(max-width:700px) and (max-height:700px)",
-    ).matches;
-    const y = compact ? 0 : t.start + ((t.end - t.start) * n) / 5;
-    smooth.current?.scrollTo(y, { immediate: true });
-    window.scrollTo({ top: y, behavior: "instant" });
-    progress.current = n;
-    setScene(n);
-    if (n !== 4) setFloor(null);
-  }, []);
-  const explore = () => {
-    enter(true);
-    jump(scene === 5 ? 0 : scene);
-    play(true);
-  };
-  const services = () => {
-    setMenu(false);
-    play(false);
-    enter(true);
-    jump(4);
-    setFloor(0);
-  };
-  useEffect(() => {
-    if (!playing || book || expanded || !visible) return;
-    const t = setTimeout(() => {
-      if (scene === 5) {
-        play(false);
-        return;
-      }
-      jump(scene + 1);
-    }, 4600);
-    return () => clearTimeout(t);
-  }, [scene, playing, jump, book, expanded, visible]);
-  useEffect(() => {
-    const stop = () => play(false);
-    window.addEventListener("wheel", stop, { passive: true });
-    window.addEventListener("touchstart", stop, { passive: true });
-    return () => {
-      window.removeEventListener("wheel", stop);
-      window.removeEventListener("touchstart", stop);
-    };
-  }, []);
-  useEffect(() => {
-    if (!expanded && !book) return;
+    if (!book) return;
     smooth.current?.stop();
-    const old = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") expand(false);
-    };
-    window.addEventListener("keydown", key);
-    if (expanded) closeFocus.current?.focus();
     return () => {
-      document.body.style.overflow = old;
       smooth.current?.start();
-      window.removeEventListener("keydown", key);
     };
-  }, [expanded, book]);
-  const modelReady = useCallback(() => setReady(true), []),
-    modelFail = useCallback(() => {
-      setCapable(false);
-      setLive(false);
-    }, []);
+  }, [book]);
+  const jump = useCallback((n: number) => {
+    const st = trigger.current;
+    if (!st) return;
+    const y = st.start + ((st.end - st.start) * n) / 5;
+    if (smooth.current) smooth.current.scrollTo(y, { immediate: true });
+    else window.scrollTo({ top: y, behavior: "instant" });
+    st.update();
+    setMenu(false);
+  }, []);
+  const chooseFloor = useCallback(
+    (n: number) => {
+      setFloor(n);
+      jump(4);
+    },
+    [jump],
+  );
+  const modelReady = useCallback(() => setReady(true), []);
+  const modelFail = useCallback(() => {
+    setCapable(false);
+    setReady(false);
+  }, []);
   const finish = useCallback((n: number) => {
     if (n === 4) setRuns((v) => v + 1);
   }, []);
-  const bookDemo = () => {
-    setMenu(false);
-    booking(true);
-    play(false);
-  };
   const studio = () => {
     setMenu(false);
-    play(false);
     document
       .getElementById("studio")
       ?.scrollIntoView({ behavior: reduced ? "instant" : "smooth" });
   };
-  const toggleLive = () => {
-    play(false);
-    if (!entered) {
-      enter(true);
-      setLive(true);
-    } else setLive(!live);
-  };
   return (
     <>
-      <header>
-        <div className="headerInner">
-          <a
-            href="#experience"
-            aria-label="Afterhours home"
-            onClick={() => {
-              play(false);
-              jump(0);
-            }}
-          >
-            <Brand />
-          </a>
-          <nav aria-label="Main navigation" className={menu ? "open" : ""}>
-            <button
-              onClick={() => {
-                setMenu(false);
-                play(false);
-                jump(0);
-              }}
-            >
-              Experience
-            </button>
-            <button onClick={services}>Services</button>
-            <button onClick={studio}>Automation studio</button>
-          </nav>
-          <button className="book" onClick={bookDemo}>
-            Book a demo
-          </button>
-          <button
-            className="menuBtn"
-            aria-label="Toggle menu"
-            aria-expanded={menu}
-            onClick={() => setMenu(!menu)}
-          >
-            <Icon name={menu ? "close" : "menu"} />
-          </button>
-        </div>
-      </header>
       <main>
-        <div ref={sequence} id="experience" className="sequence">
-          <div className="pinned">
-            <div className="exhibit">
-              <div className="hero">
-                <article>
-                  <div className="sectionLabel">
-                    <i /> THE 24-HOUR OFFICE
-                  </div>
-                  <motion.div
-                    key={scene}
-                    initial={reduced || !entered ? false : { opacity: 0.55, y: 7 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.35 }}
-                  >
-                    <h1>
-                      {current.title} <em>{current.accent}</em>
-                    </h1>
-                    <p className="heroCopy">{current.copy}</p>
-                  </motion.div>
-                  {scene === 4 ? (
-                    <div className="floorPicker">
-                      <div className="floorButtons">
-                        {floors.map((f, i) => (
-                          <button
-                            key={f[0]}
-                            aria-label={"Explore floor " + (i + 1)}
-                            aria-pressed={floor === i}
-                            onClick={() => {
-                              play(false);
-                              setFloor(i);
-                            }}
-                          >
-                            F0{i + 1}
-                          </button>
-                        ))}
-                      </div>
-                      {floor !== null && (
-                        <p>
-                          <b>{floors[floor][0]}</b> · {floors[floor][1]}
-                        </p>
-                      )}
-                    </div>
-                  ) : scene === 5 ? (
-                    <div className="report">
-                      <small>OVERNIGHT REPORT · DEMONSTRATION DATA</small>
-                      <div>
-                        {[
-                          [126 + runs, "Inquiries"],
-                          [48 + runs, "Qualified"],
-                          [12 + runs, "Meetings"],
-                          ["8.4 h", "Saved"],
-                        ].map(([v, k]) => (
-                          <span key={k}>
-                            <b>{v}</b>
-                            {k}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="heroActions">
-                      <button
-                        className="darkBtn"
-                        onClick={() => (playing ? play(false) : explore())}
-                      >
-                        <Icon name={playing ? "pause" : "play"} size={14} />
-                        {playing
-                          ? "Pause experience"
-                          : entered
-                            ? "Play experience"
-                            : "Enter experience"}
-                      </button>
-                      <button className="textBtn" onClick={services}>
-                        <Icon name="layers" size={17} />
-                        Explore services
-                      </button>
-                    </div>
-                  )}
-                </article>
-                <div
-                  className={
-                    "viewport " +
-                    (expanded ? "expanded " : "") +
-                    (scene === 2 ? "sunset " : "") +
-                    (scene === 3 || scene === 4 ? "night" : "")
-                  }
-                  role={expanded ? "dialog" : undefined}
-                  aria-label="Architectural viewer"
-                  aria-modal={expanded || undefined}
-                  onKeyDown={(e) => {
-                    if (expanded && e.key === "Tab") {
-                      const buttons = Array.from(
-                        e.currentTarget.querySelectorAll("button"),
-                      );
-                      if (e.shiftKey && document.activeElement === buttons[0]) {
-                        e.preventDefault();
-                        buttons.at(-1)?.focus();
-                      } else if (
-                        !e.shiftKey &&
-                        document.activeElement === buttons.at(-1)
-                      ) {
-                        e.preventDefault();
-                        buttons[0]?.focus();
-                      }
-                    }
-                  }}
+        <div ref={sequence} className="journey" id="experience">
+          <div
+            className={
+              "stage " + (scene === 3 || scene === 4 ? "afterDark" : "")
+            }
+            ref={stage}
+          >
+            <header className="mast">
+              <div className="headerInner">
+                <button onClick={() => jump(0)} aria-label="Afterhours home">
+                  <Brand />
+                </button>
+                <nav
+                  aria-label="Main navigation"
+                  className={menu ? "open" : ""}
                 >
+                  <button onClick={() => jump(0)}>The experience</button>
+                  <button onClick={() => chooseFloor(0)}>Services</button>
+                  <button onClick={studio}>Automation studio</button>
+                </nav>
+                <button className="book" onClick={() => booking(true)}>
+                  Book a demo
+                </button>
+                <button
+                  className="menuBtn"
+                  aria-label="Toggle menu"
+                  aria-expanded={menu}
+                  onClick={() => setMenu(!menu)}
+                >
+                  <Icon name={menu ? "close" : "menu"} />
+                </button>
+              </div>
+            </header>
+            <div className="cinema">
+              <div
+                className="architecture"
+                aria-label="Interactive five-floor office"
+              >
+                {(!ready || reduced) && (
                   <Image
-                    src={
-                      "/assets/" +
-                      (scene === 4 && floor !== null && floor === 2
-                        ? "exploded-highlighted-sales"
-                        : current.image) +
-                      ".webp"
-                    }
-                    alt={current.label + " architectural office rendering"}
+                    src={"/assets/" + current.image + ".webp"}
+                    alt={current.label + " miniature office"}
                     fill
                     priority
-                    sizes="(max-width: 700px) 95vw, 52vw"
-                    className="plate"
                     unoptimized
+                    className="modelPoster"
                   />
-                  {entered && capable && !reduced && (
-                    <div
-                      className={"liveCanvas " + (live && ready ? "show" : "")}
-                      aria-hidden={!live}
-                    >
-                      {
-                        <CanvasBoundary fail={modelFail}>
-                          <Office
-                            active={visible && live}
-                            progress={progress}
-                            floor={floor}
-                            onFloor={(n) => {
-                              play(false);
-                              setFloor(n);
-                            }}
-                            onReady={modelReady}
-                            reduced={reduced}
-                          />
-                        </CanvasBoundary>
-                      }
-                    </div>
-                  )}
-                  <div className="vtop">
-                    <span className="viewLabel">
-                      <i /> {live && ready ? "LIVE MODEL" : "SCENE VIEW"}
-                    </span>
-                    <span className="timeBadge">
-                      <Icon name={current.icon} size={16} />
-                      {current.time}
-                    </span>
+                )}
+                {capable && !reduced && (
+                  <div className="modelCanvas" data-ready={ready}>
+                    <CanvasBoundary fail={modelFail}>
+                      <Office
+                        progress={progress}
+                        floor={scene === 4 ? floor : null}
+                        onFloor={chooseFloor}
+                        onReady={modelReady}
+                        active={visible && !book}
+                        reduced={false}
+                      />
+                    </CanvasBoundary>
                   </div>
-                  <div className="vbottom">
-                    {scene === 1 && <div className="queueReadout" aria-label="Simulated work queue">
-                      <b>WORK QUEUE · DEMO</b>
-                      {["14 unread inquiries", "8 records to update", "3 overdue replies"].map((label,i)=><span key={label} style={{animationDelay:i*.18+"s"}}>{label}</span>)}
-                    </div>}
-                    <span>
-                      <Icon name="cube" size={15} />{" "}
-                      {live && ready
-                        ? "Interactive model"
-                        : "Architectural view"}
-                    </span>
-                    <div>
-                      {entered && capable && !reduced && (
-                        <button
-                          aria-label="Toggle architectural render"
-                          onClick={toggleLive}
-                        >
-                          <Icon name="layers" size={16} />
-                        </button>
-                      )}
-                      <button
-                        ref={closeFocus}
-                        aria-label={
-                          expanded
-                            ? "Close expanded view"
-                            : "Expand architectural view"
-                        }
-                        onClick={() => expand(!expanded)}
-                      >
-                        <Icon name={expanded ? "close" : "expand"} size={16} />
-                      </button>
-                    </div>
-                  </div>
-                </div>
+                )}
+                {!reduced && (
+                  <video
+                    ref={film}
+                    className="sunsetFilm"
+                    muted
+                    playsInline
+                    preload="auto"
+                    aria-label="Scroll-controlled sunset at the office"
+                  />
+                )}
               </div>
-              <section className="timeline" aria-label="24-hour timeline">
-                <div className="timelineHead">
-                  <h2>
-                    <Icon name="clock" size={16} /> Cycle timeline
-                  </h2>
-                  <span>
-                    SCENE <b>{String(scene + 1).padStart(2, "0")}</b> / 06
-                  </span>
+              <article className="narration">
+                <div className="chapterLine">
+                  <i /> {current.label}
                 </div>
-                <div className="stops">
-                  {scenes.map((s, i) => (
-                    <button
-                      key={s.label}
-                      aria-current={scene === i ? "step" : undefined}
-                      onClick={() => {
-                        play(false);
-                        enter(true);
-                        jump(i);
-                      }}
-                    >
-                      <div className="track">
-                        <span />
-                      </div>
-                      <strong>
-                        <Icon name={s.icon} size={17} />
-                        {s.time}
-                      </strong>
-                      <small>{s.label}</small>
-                    </button>
-                  ))}
-                </div>
-              </section>
+                <motion.div
+                  key={scene}
+                  initial={reduced ? false : { opacity: 0.8, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.28 }}
+                >
+                  <h1>
+                    {current.title} <em>{current.accent}</em>
+                  </h1>
+                  <p>{current.copy}</p>
+                </motion.div>
+                {scene === 4 ? (
+                  <div className="floorPicker">
+                    <div className="floorButtons">
+                      {floors.map((f, i) => (
+                        <button
+                          key={f[0]}
+                          aria-label={"Explore floor " + (i + 1)}
+                          aria-pressed={floor === i}
+                          onClick={() => chooseFloor(i)}
+                        >
+                          F0{i + 1}
+                        </button>
+                      ))}
+                    </div>
+                    {floor !== null && (
+                      <p>
+                        <b>{floors[floor][0]}</b> · {floors[floor][1]}
+                      </p>
+                    )}
+                  </div>
+                ) : scene === 5 ? (
+                  <div className="report">
+                    <small>OVERNIGHT REPORT · DEMONSTRATION DATA</small>
+                    <div>
+                      {[
+                        [48 + runs, "Qualified leads"],
+                        [7, "Campaigns"],
+                        [126 + runs, "Contacted"],
+                        [12 + runs, "Booked"],
+                      ].map(([v, k]) => (
+                        <span key={k}>
+                          <b>{v}</b>
+                          {k}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <button className="scrollCue" onClick={() => jump(scene + 1)}>
+                    <span aria-hidden="true">↓</span>Scroll through the day
+                  </button>
+                )}
+              </article>
+              <div className="sceneClock">
+                <Icon name={current.icon} size={20} />
+                <time ref={clock}>08:00</time>
+                <span ref={period}>AM</span>
+              </div>
+              {scene === 1 && (
+                <aside className="queueStamp">
+                  14 unanswered inquiries
+                  <br />8 CRM updates waiting
+                </aside>
+              )}
+              {scene === 3 && (
+                <aside className="queueStamp">
+                  Inquiry received
+                  <br />
+                  Qualification in progress
+                </aside>
+              )}
             </div>
+            <section className="chapterNav" aria-label="24-hour timeline">
+              <div className="journeyLine" />
+              <div className="chapters">
+                {scenes.map((s, i) => (
+                  <button
+                    key={s.label}
+                    onClick={() => jump(i)}
+                    aria-current={scene === i ? "step" : undefined}
+                  >
+                    <span>{s.time}</span>
+                    <strong>{s.label}</strong>
+                  </button>
+                ))}
+              </div>
+            </section>
           </div>
         </div>
         <Studio onSimulate={finish} />
       </main>
       <footer>
         <Brand />
-        <span>Growth doesn’t clock out.</span>
-        <button onClick={bookDemo}>Book a demo</button>
+        <span>Your business clocks out. Your AI doesn’t.</span>
+        <button onClick={() => booking(true)}>Book a demo</button>
       </footer>
       {book && <Booking close={() => booking(false)} />}
     </>

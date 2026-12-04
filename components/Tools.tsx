@@ -31,7 +31,9 @@ export function Studio({ onSimulate }: { onSimulate: (step: number) => void }) {
       : "discovery call";
   const activity = [
     "Classified as a " + topic + " inquiry.",
-    "Drafted reply · Thanks for reaching out. Let’s arrange a " + topic + " for your team.",
+    "Drafted reply · Thanks for reaching out. Let’s arrange a " +
+      topic +
+      " for your team.",
     "Demo CRM updated · Original inquiry attached and owner assigned.",
     "Demo calendar updated · Tomorrow at 10:00 AM, 30 minutes.",
   ];
@@ -44,11 +46,11 @@ export function Studio({ onSimulate }: { onSimulate: (step: number) => void }) {
   );
   return (
     <section id="studio" className="studio">
-      <div className="sectionLabel">
-        <i /> AUTOMATION STUDIO
-      </div>
       <div className="studioGrid">
-        <div>
+        <div className="studioIntro">
+          <div className="sectionLabel">
+            <i /> AUTOMATION STUDIO
+          </div>
           <h2>
             Put the office
             <br />
@@ -58,6 +60,7 @@ export function Studio({ onSimulate }: { onSimulate: (step: number) => void }) {
             Follow an inquiry through the system or estimate the value of
             automating a recurring task.
           </p>
+          <div className="studioDrawing" aria-hidden="true" />
         </div>
         <div className="workbench">
           <div className="tabs">
@@ -93,7 +96,7 @@ export function Studio({ onSimulate }: { onSimulate: (step: number) => void }) {
                 {step >= 0 && step < 4 ? "Processing…" : "Run simulation"}{" "}
                 <Icon name="play" size={13} />
               </button>
-              <ol className="pipeline">
+              <ol className="pipeline" aria-label="Workflow progress">
                 {stages.map((s, i) => (
                   <li
                     key={s}
@@ -106,9 +109,13 @@ export function Studio({ onSimulate }: { onSimulate: (step: number) => void }) {
                   </li>
                 ))}
               </ol>
-              {step >= 0 && <ul className="activityLog" aria-label="Simulated activity">
-                {activity.slice(0, Math.min(4, step + 1)).map(line => <li key={line}>{line}</li>)}
-              </ul>}
+              {step >= 0 && (
+                <ul className="activityLog" aria-label="Simulated activity">
+                  {activity.slice(0, Math.min(4, step + 1)).map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              )}
               <p role="status" className="note">
                 {step === 4
                   ? "Demo appointment prepared for “" + sample + "”"

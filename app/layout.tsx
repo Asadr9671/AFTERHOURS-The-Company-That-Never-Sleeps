@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import "./style.css";
+import "./journey.css";
 export const metadata: Metadata = {
-  title: "AFTERHOURS™ — Growth doesn’t clock out.",
+  title: "AFTERHOURS™ — The Company That Never Sleeps",
   description:
     "Explore a twenty-four hour business cycle inside the Afterhours office.",
 };
